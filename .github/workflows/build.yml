@@ -190,6 +190,8 @@ jobs:
     env:
       MOSH_BIN_RELEASE: ${{ needs.resolve-mosh.outputs.mosh_bin_release }}
       ET_BIN_RELEASE: ${{ needs.resolve-et.outputs.et_bin_release }}
+      MACOS_SIGNING_CONFIGURED: ${{ secrets.MAC_CSC_LINK != '' }}
+      IS_RELEASE_BUILD: ${{ startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release)) }}
       VITE_SYNC_GITHUB_CLIENT_ID: ${{ secrets.VITE_SYNC_GITHUB_CLIENT_ID }}
       VITE_SYNC_GOOGLE_CLIENT_ID: ${{ secrets.VITE_SYNC_GOOGLE_CLIENT_ID }}
       VITE_SYNC_GOOGLE_CLIENT_SECRET: ${{ secrets.VITE_SYNC_GOOGLE_CLIENT_SECRET }}
@@ -287,15 +289,35 @@ jobs:
           echo "Setting version to ${VERSION}"
           npm pkg set version="${VERSION}"
 
+      - name: Require macOS signing credentials for release
+        if: matrix.name == 'macos' && env.IS_RELEASE_BUILD == 'true' && env.MACOS_SIGNING_CONFIGURED != 'true'
+        shell: bash
+        run: |
+          echo "::error::macOS signing credentials are required for a release build."
+          exit 1
+
       - name: Build package
+        if: matrix.name != 'macos'
         env:
           ELECTRON_BUILDER_PUBLISH: "never"
-          # macOS code signing & notarization (only for macOS builds)
-          CSC_LINK: ${{ matrix.name == 'macos' && secrets.MAC_CSC_LINK || '' }}
-          CSC_KEY_PASSWORD: ${{ matrix.name == 'macos' && secrets.MAC_CSC_KEY_PASSWORD || '' }}
-          APPLE_ID: ${{ matrix.name == 'macos' && secrets.APPLE_ID || '' }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ matrix.name == 'macos' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
-          APPLE_TEAM_ID: ${{ matrix.name == 'macos' && secrets.APPLE_TEAM_ID || '' }}
+        run: npm run ${{ matrix.pack_script }}
+
+      - name: Build package (unsigned)
+        if: matrix.name == 'macos' && env.MACOS_SIGNING_CONFIGURED != 'true' && env.IS_RELEASE_BUILD != 'true'
+        env:
+          ELECTRON_BUILDER_PUBLISH: "never"
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npm run ${{ matrix.pack_script }}
+
+      - name: Build package (signed)
+        if: matrix.name == 'macos' && env.MACOS_SIGNING_CONFIGURED == 'true'
+        env:
+          ELECTRON_BUILDER_PUBLISH: "never"
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: npm run ${{ matrix.pack_script }}
 
       - name: Upload artifacts
